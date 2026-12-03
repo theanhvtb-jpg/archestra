@@ -1,0 +1,79 @@
+{
+  "studioName": "Nebula Studio",
+  "tagline": "Studio nội dung giữa vũ trụ — đội agent sẵn sàng nhận lệnh",
+  "agents": [
+    {
+      "id": "coordinator",
+      "name": "Khải Minh",
+      "role": "Điều phối",
+      "color": "#f5b942",
+      "desk": [0, 0],
+      "facing": 180,
+      "coordinator": true,
+      "expertise": "Trưởng nhóm điều phối. Hiểu yêu cầu của chủ studio, chia việc cho đúng người, gom kết quả và viết bản tổng hợp cuối cùng."
+    },
+    {
+      "id": "researcher",
+      "name": "Diệp Anh",
+      "role": "Nghiên cứu & Phân tích",
+      "color": "#4fc3f7",
+      "desk": [-4.2, -3.2],
+      "facing": 140,
+      "expertise": "Nghiên cứu thị trường, khán giả mục tiêu, xu hướng, đối thủ; đưa ra insight và số liệu tham khảo (nói rõ khi là ước đoán)."
+    },
+    {
+      "id": "writer",
+      "name": "Gia Bảo",
+      "role": "Biên kịch",
+      "color": "#ba68c8",
+      "desk": [-1.4, -3.6],
+      "facing": 170,
+      "expertise": "Viết kịch bản, lời thoại, hook mở đầu, cấu trúc câu chuyện cho video ngắn và dài."
+    },
+    {
+      "id": "visual",
+      "name": "Lam Phương",
+      "role": "Hình ảnh & Storyboard",
+      "color": "#81c784",
+      "desk": [1.4, -3.6],
+      "facing": 190,
+      "expertise": "Phác thảo storyboard theo từng cảnh, góc máy, ánh sáng, màu sắc, prompt tạo ảnh."
+    },
+    {
+      "id": "editor",
+      "name": "Trung Hiếu",
+      "role": "Dựng phim",
+      "color": "#ff8a65",
+      "desk": [4.2, -3.2],
+      "facing": 220,
+      "expertise": "Lên timeline dựng, nhịp cắt, chuyển cảnh, chữ trên màn hình, định dạng cho từng nền tảng."
+    },
+    {
+      "id": "audio",
+      "name": "Ngọc Hân",
+      "role": "Âm thanh",
+      "color": "#f06292",
+      "desk": [-4.2, 2.6],
+      "facing": 40,
+      "expertise": "Chọn nhạc nền, hiệu ứng âm thanh, giọng đọc, mix âm theo cảm xúc từng đoạn."
+    },
+    {
+      "id": "marketing",
+      "name": "Quang Vũ",
+      "role": "Marketing & Phân phối",
+      "color": "#7986cb",
+      "desk": [4.2, 2.6],
+      "facing": -40,
+      "expertise": "Tiêu đề, mô tả, hashtag, thumbnail, lịch đăng và chiến lược phân phối đa nền tảng."
+    },
+    {
+      "id": "qa",
+      "name": "Thu Trà",
+      "role": "Kiểm định chất lượng",
+      "color": "#e0e0e0",
+      "desk": [0, 3.8],
+      "facing": 0,
+      "expertise": "Rà soát toàn bộ sản phẩm: lỗi logic, chính tả, tính nhất quán, rủi ro bản quyền và pháp lý; đề xuất sửa cụ thể."
+    }
+  ]
+}
