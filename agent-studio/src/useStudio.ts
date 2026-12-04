@@ -25,6 +25,8 @@ export interface Handoff {
 export interface StudioState {
   team: TeamDef | null;
   mode: "live" | "demo" | null;
+  provider: string | null;
+  model: string | null;
   tools: Record<ToolName, boolean> | null;
   google: GoogleState | null;
   history: RunSummary[];
@@ -40,7 +42,7 @@ export interface StudioState {
 }
 
 type Action =
-  | { type: "config"; team: TeamDef; mode: "live" | "demo"; tools: Record<ToolName, boolean>; google: GoogleState }
+  | { type: "config"; team: TeamDef; mode: "live" | "demo"; provider?: string; model?: string | null; tools: Record<ToolName, boolean>; google: GoogleState }
   | { type: "history"; runs: RunSummary[] }
   | { type: "reset"; runId: string }
   | { type: "event"; event: StudioEvent }
@@ -55,6 +57,8 @@ const blankAgents = (team: TeamDef | null) =>
 const initial: StudioState = {
   team: null,
   mode: null,
+  provider: null,
+  model: null,
   tools: null,
   google: null,
   history: [],
@@ -82,6 +86,8 @@ function reducer(s: StudioState, a: Action): StudioState {
         ...s,
         team: a.team,
         mode: s.mode ?? a.mode,
+        provider: a.provider ?? null,
+        model: a.model ?? null,
         tools: a.tools,
         google: a.google,
         agents: s.team ? s.agents : blankAgents(a.team),
@@ -164,7 +170,15 @@ export function useStudio() {
 
   const loadConfig = useCallback(async () => {
     const c = await (await fetch("/api/config")).json();
-    dispatch({ type: "config", team: c.team, mode: c.mode, tools: c.tools, google: c.google });
+    dispatch({
+      type: "config",
+      team: c.team,
+      mode: c.mode,
+      provider: c.provider,
+      model: c.model,
+      tools: c.tools,
+      google: c.google,
+    });
     return c as { activeRun: string | null };
   }, []);
 

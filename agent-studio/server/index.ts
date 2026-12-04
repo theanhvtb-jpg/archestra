@@ -7,7 +7,7 @@ import type { StudioEvent, StudioEventInput, TeamDef } from "../shared/types.js"
 import * as db from "./db.js";
 import * as google from "./google.js";
 import { IMAGE_DIR } from "./images.js";
-import { Orchestrator } from "./orchestrator.js";
+import { Orchestrator, type Provider } from "./orchestrator.js";
 import { availableTools } from "./tools.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -15,11 +15,23 @@ const team: TeamDef = JSON.parse(readFileSync(path.join(here, "team.json"), "utf
 const prod = process.env.NODE_ENV === "production";
 const appUrl = process.env.APP_URL ?? (prod ? "/" : "http://localhost:5173/");
 
-// Chế độ thật khi có khóa API (hoặc STUDIO_LIVE=1 nếu dùng `ant auth login`).
-const live =
-  process.env.STUDIO_DEMO !== "1" &&
-  Boolean(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN || process.env.STUDIO_LIVE === "1");
-const orchestrator = new Orchestrator(team, live);
+// Chọn "bộ não" cho đội: STUDIO_PROVIDER=claude|gemini, hoặc tự chọn theo khóa có sẵn.
+function pickProvider(): Provider {
+  const hasClaude = Boolean(
+    process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN || process.env.STUDIO_LIVE === "1",
+  );
+  const hasGemini = Boolean(process.env.GEMINI_API_KEY);
+  const wanted = process.env.STUDIO_PROVIDER?.toLowerCase();
+  if (process.env.STUDIO_DEMO === "1") return "demo";
+  if (wanted === "gemini") return hasGemini ? "gemini" : "demo";
+  if (wanted === "claude") return hasClaude ? "claude" : "demo";
+  return hasClaude ? "claude" : hasGemini ? "gemini" : "demo";
+}
+const provider = pickProvider();
+if (provider === "demo" && process.env.STUDIO_PROVIDER && process.env.STUDIO_DEMO !== "1") {
+  console.warn(`STUDIO_PROVIDER=${process.env.STUDIO_PROVIDER} nhưng thiếu khóa API tương ứng, chạy chế độ Demo.`);
+}
+const orchestrator = new Orchestrator(team, provider);
 
 /** Lần chạy đang diễn ra: giữ người nghe trong bộ nhớ, sự kiện đồng thời ghi vào SQLite. */
 interface LiveRun {
@@ -38,6 +50,8 @@ app.get("/api/config", (_req, res) => {
   res.json({
     team,
     mode: orchestrator.mode,
+    provider: orchestrator.provider,
+    model: orchestrator.model,
     activeRun,
     tools: availableTools(),
     google: { configured: google.googleConfigured, connected: google.driveConnected(), account: google.driveAccount() },
@@ -168,7 +182,9 @@ if (prod && existsSync(dist)) {
 const port = Number(process.env.PORT ?? 8787);
 app.listen(port, () => {
   const t = availableTools();
-  console.log(`Agent Studio: http://localhost:${port}  (chế độ: ${orchestrator.mode})`);
+  console.log(
+    `Agent Studio: http://localhost:${port}  (${orchestrator.provider === "demo" ? "chế độ Demo" : `${orchestrator.provider}: ${orchestrator.model}`})`,
+  );
   console.log(
     `  Tìm web: bật · Tạo ảnh: ${t.generate_image ? "bật" : "tắt (thiếu GEMINI_API_KEY)"} · Google Drive: ${
       t.drive ? "đã kết nối" : google.googleConfigured ? "chưa đăng nhập" : "tắt (thiếu GOOGLE_CLIENT_ID/SECRET)"

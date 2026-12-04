@@ -3,7 +3,10 @@ import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 import type { AgentDef, PlanStage, StudioEventInput, TeamDef } from "../shared/types.js";
 import { runDemo } from "../shared/demo.js";
-import { describeToolCall, runClientTool, toolsFor } from "./tools.js";
+import { describeGeminiError, GEMINI_MODEL, geminiAgentLoop, geminiJson } from "./gemini.js";
+import { describeToolCall, runClientTool, toolSpecsFor, toolsFor } from "./tools.js";
+
+export type Provider = "claude" | "gemini" | "demo";
 
 type Emit = (e: StudioEventInput) => void;
 type Outputs = { agent: AgentDef; task: string; output: string }[];
@@ -39,12 +42,17 @@ const LANGUAGE_RULE =
 export class Orchestrator {
   private client: Anthropic | null;
 
-  constructor(private team: TeamDef, live: boolean) {
-    this.client = live ? new Anthropic() : null;
+  constructor(private team: TeamDef, readonly provider: Provider) {
+    this.client = provider === "claude" ? new Anthropic() : null;
   }
 
   get mode(): "live" | "demo" {
-    return this.client ? "live" : "demo";
+    return this.provider === "demo" ? "demo" : "live";
+  }
+
+  /** Tên model đang dùng, hiện trên giao diện. */
+  get model(): string | null {
+    return this.provider === "claude" ? MODEL : this.provider === "gemini" ? GEMINI_MODEL : null;
   }
 
   private get coordinator(): AgentDef {
@@ -56,7 +64,7 @@ export class Orchestrator {
   }
 
   async run(brief: string, emit: Emit): Promise<void> {
-    if (!this.client) return runDemo(this.team, brief, emit);
+    if (this.provider === "demo") return runDemo(this.team, brief, emit);
     const coord = this.coordinator;
     emit({ type: "agent_status", agentId: coord.id, status: "planning", task: "Lên kế hoạch" });
     emit({ type: "log", text: `${coord.name} nhận yêu cầu và đang lên kế hoạch…` });
@@ -103,28 +111,20 @@ export class Orchestrator {
   private async planLive(brief: string): Promise<{ summary: string; stages: PlanStage[] }> {
     const roster = this.specialists
       .map((a) => {
-        const tools = toolsFor(a.tools).map((t) => ("name" in t ? t.name : t.type));
+        const spec = toolSpecsFor(a.tools);
+        const tools = [...(spec.webSearch ? ["web_search"] : []), ...spec.client.map((t) => t.name)];
         return `- id: ${a.id} | ${a.name} — ${a.role}: ${a.expertise}${tools.length ? ` [công cụ: ${tools.join(", ")}]` : ""}`;
       })
       .join("\n");
-    const msg = await this.client!.beta.messages.parse({
-      model: MODEL,
-      max_tokens: 16000,
-      ...FALLBACK,
-      output_config: { effort: PLAN_EFFORT, format: zodOutputFormat(PlanSchema) },
-      system: [
+    const system = [
         `Bạn là ${this.coordinator.name}, ${this.coordinator.role} của ${this.team.studioName}. ${this.coordinator.expertise}`,
         "Nhiệm vụ: đọc yêu cầu của chủ studio và lập kế hoạch giao việc cho đội.",
         `Đội của bạn:\n${roster}`,
         "Ghi chú công cụ: web_search = tìm thông tin mới trên web; generate_image = tạo ảnh minh hoạ; drive_* = đọc/tìm/tạo tài liệu trong Google Drive của chủ studio. Khi giao việc cần công cụ, nói rõ trong nội dung việc (ví dụ 'tìm trên web…', 'tạo 2 ảnh…', 'đọc file … trong Drive').",
         "Chỉ dùng những agent thực sự cần cho yêu cầu này. Chia thành 2-4 giai đoạn: việc nào cần kết quả của việc khác thì để ở giai đoạn sau; việc độc lập thì để cùng giai đoạn để chạy song song. Mỗi agent tối đa một việc mỗi giai đoạn.",
         LANGUAGE_RULE,
-      ].join("\n\n"),
-      messages: [{ role: "user", content: brief }],
-    });
-    if (msg.stop_reason === "refusal") throw new Error("Claude từ chối lập kế hoạch cho yêu cầu này.");
-    const parsed = msg.parsed_output;
-    if (!parsed) throw new Error("Không đọc được kế hoạch từ phản hồi của Claude.");
+      ].join("\n\n");
+    const parsed = this.provider === "gemini" ? await this.planGemini(system, brief) : await this.planClaude(system, brief);
 
     // Bỏ các việc giao cho agent không tồn tại hoặc trùng agent trong cùng giai đoạn.
     const valid = new Set(this.specialists.map((a) => a.id));
@@ -139,6 +139,27 @@ export class Orchestrator {
       .filter((s) => s.tasks.length > 0);
     if (stages.length === 0) throw new Error("Kế hoạch không giao việc cho agent nào.");
     return { summary: parsed.summary, stages };
+  }
+
+  private async planClaude(system: string, brief: string): Promise<z.infer<typeof PlanSchema>> {
+    const msg = await this.client!.beta.messages.parse({
+      model: MODEL,
+      max_tokens: 16000,
+      ...FALLBACK,
+      output_config: { effort: PLAN_EFFORT, format: zodOutputFormat(PlanSchema) },
+      system,
+      messages: [{ role: "user", content: brief }],
+    });
+    if (msg.stop_reason === "refusal") throw new Error("Claude từ chối lập kế hoạch cho yêu cầu này.");
+    if (!msg.parsed_output) throw new Error("Không đọc được kế hoạch từ phản hồi của Claude.");
+    return msg.parsed_output;
+  }
+
+  private async planGemini(system: string, brief: string): Promise<z.infer<typeof PlanSchema>> {
+    const raw = await geminiJson(system, brief, z.toJSONSchema(PlanSchema));
+    const parsed = PlanSchema.safeParse(raw);
+    if (!parsed.success) throw new Error("Kế hoạch Gemini trả về không đúng định dạng.");
+    return parsed.data;
   }
 
   private async workLive(agent: AgentDef, brief: string, task: string, previous: Outputs, emit: Emit): Promise<string> {
@@ -178,6 +199,7 @@ export class Orchestrator {
    * Tìm kiếm web chạy phía Anthropic; tạo ảnh và Google Drive chạy trên server này.
    */
   private async agentLoop(agent: AgentDef, system: string, userContent: string, emit: Emit): Promise<string> {
+    if (this.provider === "gemini") return geminiAgentLoop(agent, system, userContent, emit);
     const tools = toolsFor(agent.tools);
     const messages: Anthropic.Beta.BetaMessageParam[] = [{ role: "user", content: userContent }];
     const texts: string[] = [];
@@ -245,6 +267,8 @@ function textOf(content: Anthropic.Beta.BetaContentBlock[]): string {
 }
 
 function describeError(err: unknown): string {
+  const gemini = describeGeminiError(err);
+  if (gemini) return gemini;
   if (err instanceof Anthropic.AuthenticationError) return "Khóa API không hợp lệ";
   if (err instanceof Anthropic.RateLimitError) return "Vượt giới hạn tốc độ, thử lại sau";
   if (err instanceof Anthropic.APIError) return `Lỗi API ${err.status ?? ""}: ${err.message}`;

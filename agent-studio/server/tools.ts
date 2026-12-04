@@ -92,6 +92,26 @@ const CLIENT_TOOLS: Record<string, { schema: z.ZodType; def: Tool }> = {
   },
 };
 
+/** Công cụ của agent ở dạng trung lập, dùng cho các nhà cung cấp không phải Claude. */
+export function toolSpecsFor(agentTools: ToolName[] | undefined): {
+  webSearch: boolean;
+  client: { name: string; description: string; input_schema: unknown }[];
+} {
+  const avail = availableTools();
+  const want = new Set(agentTools ?? []);
+  const names = [
+    ...(want.has("generate_image") && avail.generate_image ? ["generate_image"] : []),
+    ...(want.has("drive") && avail.drive ? ["drive_search", "drive_read", "drive_create_doc"] : []),
+  ];
+  return {
+    webSearch: want.has("web_search"),
+    client: names.map((n) => {
+      const d = CLIENT_TOOLS[n].def as { name: string; description?: string; input_schema: unknown };
+      return { name: d.name, description: d.description ?? "", input_schema: d.input_schema };
+    }),
+  };
+}
+
 /** Danh sách công cụ gửi cho Claude, theo quyền của từng agent và những gì đang dùng được. */
 export function toolsFor(agentTools: ToolName[] | undefined): Tool[] {
   const avail = availableTools();

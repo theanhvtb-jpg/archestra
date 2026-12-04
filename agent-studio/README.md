@@ -11,20 +11,31 @@ npm run dev          # mở http://localhost:5173
 
 Không có khóa API thì app chạy ở **chế độ Demo**: các agent giả lập để bạn xem giao diện và luồng làm việc.
 
-### Bật Claude thật
+### Chạy thật: chọn Claude hoặc Gemini
 
 ```bash
-cp .env.example .env      # rồi điền ANTHROPIC_API_KEY (lấy ở https://platform.claude.com)
+cp .env.example .env
 npm run dev
 ```
 
-Nếu bạn đăng nhập bằng `ant auth login` thay vì dùng khóa, đặt `STUDIO_LIVE=1` trong `.env`.
+| Muốn dùng | Điền vào `.env` |
+|---|---|
+| **Claude** | `ANTHROPIC_API_KEY=...` (lấy ở https://platform.claude.com) |
+| **Gemini** | `STUDIO_PROVIDER=gemini` và `GEMINI_API_KEY=...` (lấy ở https://aistudio.google.com/apikey, có hạn mức miễn phí) |
+
+Nhãn góc phải bảng điều khiển cho biết đang chạy bằng gì ("Claude · Live" hoặc "Gemini · Live"). Với Gemini, chỉ một khóa `GEMINI_API_KEY` dùng cho cả agent, tìm web (Google Search) và tạo ảnh.
+
+Tên model Gemini thay đổi thường xuyên. Nếu gặp lỗi "Không tìm thấy model", xem tên model hiện có trong Google AI Studio rồi đặt `GEMINI_MODEL`.
+
+Nếu bạn đăng nhập Claude bằng `ant auth login` thay vì dùng khóa, đặt `STUDIO_LIVE=1` trong `.env`.
 
 | Biến môi trường | Mặc định | Ý nghĩa |
 |---|---|---|
-| `STUDIO_MODEL` | `claude-opus-5-5` | Model dùng cho mọi agent |
-| `STUDIO_PLAN_EFFORT` | `medium` | Độ kỹ khi lập kế hoạch (`low`…`max`) |
-| `STUDIO_WORK_EFFORT` | `medium` | Độ kỹ khi agent làm việc |
+| `STUDIO_PROVIDER` | tự chọn | `claude` hoặc `gemini` |
+| `STUDIO_MODEL` | `claude-opus-5-5` | Model Claude cho mọi agent |
+| `GEMINI_MODEL` | `gemini-3.8-flash` | Model Gemini cho mọi agent |
+| `STUDIO_PLAN_EFFORT` | `medium` | Độ kỹ khi lập kế hoạch (`low`…`max`, chỉ Claude) |
+| `STUDIO_WORK_EFFORT` | `medium` | Độ kỹ khi agent làm việc (chỉ Claude) |
 | `STUDIO_DEMO` | — | `1` để ép chạy demo |
 | `STUDIO_DATA_DIR` | `data` | Nơi lưu lịch sử (SQLite) và ảnh đã tạo |
 | `GEMINI_API_KEY` | — | Bật công cụ tạo ảnh |
@@ -32,7 +43,7 @@ Nếu bạn đăng nhập bằng `ant auth login` thay vì dùng khóa, đặt `
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | — | Bật kết nối Google Drive |
 | `PORT` | `8787` | Cổng server |
 
-App bật sẵn tính năng dự phòng của API: nếu Claude từ chối một yêu cầu vì lý do an toàn, API tự chạy lại trên model dự phòng.
+Với Claude, app bật sẵn tính năng dự phòng của API: nếu Claude từ chối một yêu cầu vì lý do an toàn, API tự chạy lại trên model dự phòng.
 
 ### Chạy production
 
@@ -45,7 +56,7 @@ npm start            # http://localhost:8787
 
 | Công cụ | Cần gì | Agent mặc định được dùng |
 |---|---|---|
-| 🔍 Tìm kiếm web | Không cần gì thêm (chạy phía Anthropic, tính phí theo lượt tìm) | Nghiên cứu, Âm thanh, Marketing, Kiểm định |
+| 🔍 Tìm kiếm web | Không cần gì thêm (Claude: công cụ tìm web của Anthropic; Gemini: Google Search) | Nghiên cứu, Âm thanh, Marketing, Kiểm định |
 | 🎨 Tạo ảnh | `GEMINI_API_KEY` | Hình ảnh, Marketing |
 | 📁 Google Drive (tìm, đọc, tạo Google Docs) | Đăng nhập Google trong app | Điều phối, Nghiên cứu, Biên kịch |
 
@@ -91,13 +102,16 @@ Sửa `server/team.json`: tên studio, tên, vai trò, màu áo, vị trí bàn 
 ```
 server/
   index.ts         API + luồng sự kiện thời gian thực (SSE)
-  orchestrator.ts  Lập kế hoạch → chạy theo giai đoạn → tổng hợp (Claude API, vòng lặp dùng công cụ)
+  orchestrator.ts  Lập kế hoạch → chạy theo giai đoạn → tổng hợp (Claude hoặc Gemini)
   tools.ts         Định nghĩa và chạy công cụ của agent
+  gemini.ts        Chạy agent bằng Gemini (lập kế hoạch, vòng lặp công cụ, Google Search)
   images.ts        Tạo ảnh bằng Gemini / Imagen
   google.ts        Đăng nhập Google, đọc/tìm/tạo file Drive
   db.ts            Lịch sử và cài đặt (SQLite có sẵn trong Node 22)
   team.json        Cấu hình đội agent
-shared/types.ts    Kiểu dữ liệu dùng chung
+shared/
+  types.ts         Kiểu dữ liệu dùng chung
+  demo.ts          Mô phỏng đội làm việc (chế độ Demo)
 src/
   Office3D.tsx     Văn phòng 3D (React Three Fiber)
   App.tsx          Bảng điều khiển: giao việc, kế hoạch, kết quả, nhật ký

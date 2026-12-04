@@ -85,8 +85,11 @@ export function App() {
       <aside className="panel">
         <header className="panel-head">
           <h1>Bảng điều khiển</h1>
-          <span className={`mode ${state.mode}`} title={state.mode === "demo" ? "Đặt ANTHROPIC_API_KEY để chạy thật" : ""}>
-            {state.mode === "live" ? "Claude · Live" : "Demo"}
+          <span
+            className={`mode ${state.mode}`}
+            title={state.mode === "demo" ? "Đặt ANTHROPIC_API_KEY hoặc GEMINI_API_KEY để chạy thật" : state.model ?? ""}
+          >
+            {state.mode === "live" ? `${state.provider === "gemini" ? "Gemini" : "Claude"} · Live` : "Demo"}
           </span>
         </header>
 
