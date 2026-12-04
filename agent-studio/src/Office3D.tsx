@@ -200,7 +200,9 @@ function Workstation({
   });
 
   const monitorColor = status === "error" ? "#ff5252" : busy ? agent.color : status === "done" ? "#66bb6a" : "#1c2340";
-  const preview = busy ? state?.output.slice(-90).replace(/[#*_`>\n]+/g, " ").trim() : "";
+  const preview = busy
+    ? state?.lastTool ?? state?.output.slice(-90).replace(/!?\[[^\]]*\]\([^)]*\)/g, "").replace(/[#*_`>\n]+/g, " ").trim()
+    : "";
 
   return (
     <group
@@ -277,7 +279,7 @@ function Workstation({
           <div className="tag-role">
             {agent.role} · {STATUS_LABEL[status]}
           </div>
-          {preview && <div className="bubble">…{preview}</div>}
+          {preview && <div className="bubble">{state?.lastTool ? preview : `…${preview}`}</div>}
         </div>
       </Html>
     </group>

@@ -1,11 +1,18 @@
 import { useCallback, useEffect, useReducer, useRef } from "react";
-import type { AgentStatus, PlanStage, StudioEvent, TeamDef } from "../shared/types";
+import type { AgentStatus, PlanStage, RunSummary, StudioEvent, TeamDef, ToolName } from "../shared/types";
 
 export interface AgentState {
   status: AgentStatus;
   task?: string;
   output: string;
   lastActivity: number;
+  lastTool?: string;
+}
+
+export interface GoogleState {
+  configured: boolean;
+  connected: boolean;
+  account: string | null;
 }
 
 export interface Handoff {
@@ -18,6 +25,9 @@ export interface Handoff {
 export interface StudioState {
   team: TeamDef | null;
   mode: "live" | "demo" | null;
+  tools: Record<ToolName, boolean> | null;
+  google: GoogleState | null;
+  history: RunSummary[];
   runId: string | null;
   brief: string;
   running: boolean;
@@ -30,7 +40,8 @@ export interface StudioState {
 }
 
 type Action =
-  | { type: "config"; team: TeamDef; mode: "live" | "demo" }
+  | { type: "config"; team: TeamDef; mode: "live" | "demo"; tools: Record<ToolName, boolean>; google: GoogleState }
+  | { type: "history"; runs: RunSummary[] }
   | { type: "reset"; runId: string }
   | { type: "event"; event: StudioEvent }
   | { type: "error"; message: string }
@@ -44,6 +55,9 @@ const blankAgents = (team: TeamDef | null) =>
 const initial: StudioState = {
   team: null,
   mode: null,
+  tools: null,
+  google: null,
+  history: [],
   runId: null,
   brief: "",
   running: false,
@@ -64,7 +78,16 @@ function nameOf(s: StudioState, id: string) {
 function reducer(s: StudioState, a: Action): StudioState {
   switch (a.type) {
     case "config":
-      return { ...s, team: a.team, mode: a.mode, agents: blankAgents(a.team) };
+      return {
+        ...s,
+        team: a.team,
+        mode: s.mode ?? a.mode,
+        tools: a.tools,
+        google: a.google,
+        agents: s.team ? s.agents : blankAgents(a.team),
+      };
+    case "history":
+      return { ...s, history: a.runs };
     case "reset":
       return {
         ...s,
@@ -89,9 +112,23 @@ function reducer(s: StudioState, a: Action): StudioState {
       });
       switch (e.type) {
         case "run_started":
-          return { ...s, brief: e.brief, mode: e.mode, log: [...s.log, { at: e.at, text: "Đã nhận yêu cầu." }] };
+          return { ...s, brief: e.brief, log: [...s.log, { at: e.at, text: "Đã nhận yêu cầu." }] };
         case "agent_status":
-          return { ...s, agents: patchAgent(e.agentId, { status: e.status, task: e.task, lastActivity: e.at }) };
+          return {
+            ...s,
+            agents: patchAgent(e.agentId, {
+              status: e.status,
+              task: e.task,
+              lastActivity: e.at,
+              ...(e.status === "working" ? {} : { lastTool: undefined }),
+            }),
+          };
+        case "agent_tool":
+          return {
+            ...s,
+            agents: patchAgent(e.agentId, { lastTool: e.label, lastActivity: e.at }),
+            log: [...s.log, { at: e.at, text: `${nameOf(s, e.agentId)}: ${e.label}` }],
+          };
         case "agent_delta": {
           const prev = s.agents[e.agentId]?.output ?? "";
           return { ...s, agents: patchAgent(e.agentId, { output: prev + e.text, lastActivity: e.at }) };
@@ -125,32 +162,51 @@ export function useStudio() {
   const [state, dispatch] = useReducer(reducer, initial);
   const source = useRef<EventSource | null>(null);
 
-  const listen = useCallback((runId: string) => {
-    source.current?.close();
-    dispatch({ type: "reset", runId });
-    const es = new EventSource(`/api/runs/${runId}/events`);
-    es.onmessage = (m) => {
-      const event = JSON.parse(m.data) as StudioEvent;
-      dispatch({ type: "event", event });
-      if (event.type === "run_done" || event.type === "run_error") es.close();
-    };
-    source.current = es;
+  const loadConfig = useCallback(async () => {
+    const c = await (await fetch("/api/config")).json();
+    dispatch({ type: "config", team: c.team, mode: c.mode, tools: c.tools, google: c.google });
+    return c as { activeRun: string | null };
   }, []);
 
+  const loadHistory = useCallback(async () => {
+    const runs = (await (await fetch("/api/runs")).json()) as RunSummary[];
+    dispatch({ type: "history", runs });
+  }, []);
+
+  /** Mở một lần chạy: đang diễn ra thì xem trực tiếp, đã xong thì phát lại từ lịch sử. */
+  const open = useCallback(
+    (runId: string) => {
+      source.current?.close();
+      dispatch({ type: "reset", runId });
+      const es = new EventSource(`/api/runs/${runId}/events`);
+      const stop = () => {
+        es.close();
+        loadHistory();
+      };
+      es.onmessage = (m) => {
+        const event = JSON.parse(m.data) as StudioEvent;
+        dispatch({ type: "event", event });
+        if (event.type === "run_done" || event.type === "run_error") stop();
+      };
+      es.addEventListener("end", stop);
+      source.current = es;
+    },
+    [loadHistory],
+  );
+
   useEffect(() => {
-    fetch("/api/config")
-      .then((r) => r.json())
+    loadConfig()
       .then((c) => {
-        dispatch({ type: "config", team: c.team, mode: c.mode });
-        if (c.activeRun) listen(c.activeRun);
+        if (c.activeRun) open(c.activeRun);
       })
       .catch(() => dispatch({ type: "error", message: "Không kết nối được server." }));
+    loadHistory().catch(() => {});
     const t = setInterval(() => dispatch({ type: "prune", before: Date.now() - 3000 }), 1000);
     return () => {
       clearInterval(t);
       source.current?.close();
     };
-  }, [listen]);
+  }, [loadConfig, loadHistory, open]);
 
   const submit = useCallback(
     async (brief: string) => {
@@ -160,12 +216,37 @@ export function useStudio() {
         body: JSON.stringify({ brief }),
       });
       const body = await r.json();
-      if (r.status === 409 && body.runId) return listen(body.runId);
+      if (r.status === 409 && body.runId) return open(body.runId);
       if (!r.ok) return dispatch({ type: "error", message: body.error ?? "Có lỗi xảy ra." });
-      listen(body.runId);
+      open(body.runId);
+      loadHistory();
     },
-    [listen],
+    [open, loadHistory],
   );
 
-  return { state, submit };
+  const remove = useCallback(
+    async (runId: string) => {
+      await fetch(`/api/runs/${runId}`, { method: "DELETE" });
+      loadHistory();
+    },
+    [loadHistory],
+  );
+
+  const saveToDrive = useCallback(
+    async (runId: string): Promise<string> => {
+      const r = await fetch(`/api/runs/${runId}/drive`, { method: "POST" });
+      const body = await r.json();
+      if (!r.ok) throw new Error(body.error ?? "Không lưu được vào Drive.");
+      loadHistory();
+      return body.link;
+    },
+    [loadHistory],
+  );
+
+  const disconnectGoogle = useCallback(async () => {
+    await fetch("/api/google/disconnect", { method: "POST" });
+    await loadConfig();
+  }, [loadConfig]);
+
+  return { state, submit, open, remove, saveToDrive, disconnectGoogle };
 }

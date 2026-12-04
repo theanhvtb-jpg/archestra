@@ -9,10 +9,22 @@ const EXAMPLES = [
   "Làm chiến dịch ra mắt khóa học online 'Excel cho dân văn phòng'",
 ];
 
-type Tab = "result" | "agent" | "log";
+type Tab = "result" | "agent" | "log" | "history";
+
+const STATUS_TEXT = { running: "Đang chạy", done: "Xong", error: "Lỗi", interrupted: "Gián đoạn" } as const;
 
 export function App() {
-  const { state, submit } = useStudio();
+  const { state, submit, open, remove, saveToDrive, disconnectGoogle } = useStudio();
+  const [notice, setNotice] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  // Thông báo sau khi đăng nhập Google xong và quay lại app.
+  useEffect(() => {
+    const g = new URLSearchParams(location.search).get("google");
+    if (!g) return;
+    setNotice(g === "connected" ? "Đã kết nối Google Drive." : "Chưa kết nối được Google Drive, hãy thử lại.");
+    history.replaceState(null, "", location.pathname);
+  }, []);
   const [brief, setBrief] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("result");
@@ -33,6 +45,21 @@ export function App() {
   const agent = selected ? team.agents.find((a) => a.id === selected) : null;
   const agentState = agent ? state.agents[agent.id] : null;
   const nameOf = (id: string) => team.agents.find((a) => a.id === id)?.name ?? id;
+  const currentRun = state.history.find((r) => r.id === state.runId);
+
+  const onSaveDrive = async () => {
+    if (!state.runId) return;
+    setSaving(true);
+    try {
+      const link = await saveToDrive(state.runId);
+      setNotice("Đã lưu bản tổng hợp vào Google Drive.");
+      if (link) window.open(link, "_blank", "noreferrer");
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
     <div className="app">
@@ -62,6 +89,38 @@ export function App() {
             {state.mode === "live" ? "Claude · Live" : "Demo"}
           </span>
         </header>
+
+        <div className="toolbar">
+          <span className={`tool ${state.tools?.web_search ? "on" : ""}`}>🔍 Tìm web</span>
+          <span
+            className={`tool ${state.tools?.generate_image ? "on" : ""}`}
+            title={state.tools?.generate_image ? "" : "Đặt GEMINI_API_KEY để bật"}
+          >
+            🎨 Tạo ảnh
+          </span>
+          {state.google?.connected ? (
+            <span className="tool on" title={state.google.account ?? ""}>
+              📁 Drive{state.google.account ? `: ${state.google.account}` : ""}
+              <button className="link" onClick={disconnectGoogle} title="Ngắt kết nối">
+                ✕
+              </button>
+            </span>
+          ) : state.google?.configured ? (
+            <a className="tool connect" href="/api/google/connect">
+              📁 Kết nối Google Drive
+            </a>
+          ) : (
+            <span className="tool" title="Đặt GOOGLE_CLIENT_ID và GOOGLE_CLIENT_SECRET để bật">
+              📁 Drive
+            </span>
+          )}
+        </div>
+
+        {notice && (
+          <div className="notice" onClick={() => setNotice(null)}>
+            {notice}
+          </div>
+        )}
 
         <form
           className="brief"
@@ -131,12 +190,32 @@ export function App() {
           <button className={tab === "log" ? "on" : ""} onClick={() => setTab("log")}>
             Nhật ký
           </button>
+          <button className={tab === "history" ? "on" : ""} onClick={() => setTab("history")}>
+            Lịch sử
+          </button>
         </nav>
 
         <div className="tab-body">
           {tab === "result" &&
             (state.final ? (
-              <Markdown text={state.final} />
+              <div>
+                <div className="result-bar">
+                  <span className="muted small" title={state.brief}>
+                    {state.brief.slice(0, 60)}
+                    {state.brief.length > 60 ? "…" : ""}
+                  </span>
+                  {currentRun?.driveLink ? (
+                    <a className="ghost" href={currentRun.driveLink} target="_blank" rel="noreferrer">
+                      Mở trong Drive ↗
+                    </a>
+                  ) : state.google?.connected ? (
+                    <button className="ghost" onClick={onSaveDrive} disabled={saving}>
+                      {saving ? "Đang lưu…" : "Lưu vào Google Drive"}
+                    </button>
+                  ) : null}
+                </div>
+                <Markdown text={state.final} />
+              </div>
             ) : state.running ? (
               <Markdown text={state.agents[team.agents.find((a) => a.coordinator)?.id ?? ""]?.output || "_Đội đang làm việc. Bản tổng hợp sẽ xuất hiện ở đây._"} />
             ) : (
@@ -163,6 +242,44 @@ export function App() {
               </div>
             ) : (
               <p className="muted">Bấm vào một agent trong văn phòng để xem họ đang làm gì.</p>
+            ))}
+
+          {tab === "history" &&
+            (state.history.length ? (
+              <ul className="history">
+                {state.history.map((r) => (
+                  <li key={r.id} className={r.id === state.runId ? "current" : ""}>
+                    <button
+                      className="history-open"
+                      onClick={() => {
+                        open(r.id);
+                        setSelected(null);
+                        setTab("result");
+                      }}
+                    >
+                      <span className="history-brief">{r.brief}</span>
+                      <span className="muted small">
+                        {new Date(r.createdAt).toLocaleString("vi-VN")} · {STATUS_TEXT[r.status]}
+                        {r.mode === "demo" ? " · demo" : ""}
+                        {r.driveLink ? " · đã lưu Drive" : ""}
+                      </span>
+                    </button>
+                    {r.status !== "running" && (
+                      <button
+                        className="link danger"
+                        title="Xoá"
+                        onClick={() => {
+                          if (confirm("Xoá lần giao việc này khỏi lịch sử?")) remove(r.id);
+                        }}
+                      >
+                        Xoá
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="muted">Chưa có lần giao việc nào.</p>
             ))}
 
           {tab === "log" && (

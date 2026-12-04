@@ -1,9 +1,31 @@
 import { Fragment, type ReactNode } from "react";
 
 // Trình hiển thị Markdown tối giản và an toàn (không dùng innerHTML).
+const safeUrl = (u: string) => /^(\/images\/[\w.-]+|https:\/\/[^\s]+)$/.test(u);
+
 function inline(text: string): ReactNode[] {
-  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`|_[^_]+_|\*[^*]+\*)/g);
+  const parts = text.split(/(!\[[^\]]*\]\([^)\s]+\)|\[[^\]]+\]\([^)\s]+\)|\*\*[^*]+\*\*|`[^`]+`|_[^_]+_|\*[^*]+\*)/g);
   return parts.map((p, i) => {
+    const img = p.match(/^!\[([^\]]*)\]\(([^)\s]+)\)$/);
+    if (img) {
+      return safeUrl(img[2]) ? (
+        <a key={i} href={img[2]} target="_blank" rel="noreferrer">
+          <img className="md-img" src={img[2]} alt={img[1]} loading="lazy" />
+        </a>
+      ) : (
+        <Fragment key={i}>{img[1]}</Fragment>
+      );
+    }
+    const link = p.match(/^\[([^\]]+)\]\(([^)\s]+)\)$/);
+    if (link) {
+      return safeUrl(link[2]) ? (
+        <a key={i} href={link[2]} target="_blank" rel="noreferrer">
+          {link[1]}
+        </a>
+      ) : (
+        <Fragment key={i}>{link[1]}</Fragment>
+      );
+    }
     if (/^\*\*[^*]+\*\*$/.test(p)) return <strong key={i}>{p.slice(2, -2)}</strong>;
     if (/^`[^`]+`$/.test(p)) return <code key={i}>{p.slice(1, -1)}</code>;
     if (/^(_[^_]+_|\*[^*]+\*)$/.test(p)) return <em key={i}>{p.slice(1, -1)}</em>;

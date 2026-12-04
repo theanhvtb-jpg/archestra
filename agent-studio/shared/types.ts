@@ -1,5 +1,7 @@
 // Kiểu dữ liệu dùng chung giữa server và giao diện.
 
+export type ToolName = "web_search" | "generate_image" | "drive";
+
 export interface AgentDef {
   id: string;
   name: string;
@@ -12,6 +14,8 @@ export interface AgentDef {
   facing?: number;
   /** Mô tả chuyên môn, đưa vào system prompt */
   expertise: string;
+  /** Công cụ agent được dùng */
+  tools?: ToolName[];
   /** true với agent điều phối (chỉ có một) */
   coordinator?: boolean;
 }
@@ -39,11 +43,22 @@ export type StudioEvent =
   | { type: "agent_status"; agentId: string; status: AgentStatus; task?: string; at: number }
   | { type: "agent_delta"; agentId: string; text: string; at: number }
   | { type: "agent_output"; agentId: string; output: string; at: number }
+  | { type: "agent_tool"; agentId: string; label: string; image?: string; error?: boolean; at: number }
   | { type: "handoff"; from: string; to: string; note: string; at: number }
   | { type: "plan"; summary: string; stages: PlanStage[]; at: number }
   | { type: "log"; text: string; at: number }
   | { type: "run_done"; final: string; at: number }
   | { type: "run_error"; message: string; at: number };
+
+export interface RunSummary {
+  id: string;
+  brief: string;
+  mode: string;
+  status: "running" | "done" | "error" | "interrupted";
+  createdAt: number;
+  finishedAt: number | null;
+  driveLink: string | null;
+}
 
 export type StudioEventInput = StudioEvent extends infer E
   ? E extends { at: number }
