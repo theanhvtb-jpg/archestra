@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { ToolName } from "../shared/types.js";
 import { driveConnected, driveCreateDoc, driveRead, driveSearch } from "./google.js";
 import { generateImage, imagesConfigured } from "./images.js";
+export { describeToolCall } from "../shared/describe.js";
 
 type Tool = Anthropic.Beta.BetaToolUnion;
 
@@ -102,26 +103,6 @@ export function toolsFor(agentTools: ToolName[] | undefined): Tool[] {
     out.push(CLIENT_TOOLS.drive_search.def, CLIENT_TOOLS.drive_read.def, CLIENT_TOOLS.drive_create_doc.def);
   }
   return out;
-}
-
-/** Mô tả ngắn cho giao diện khi agent dùng công cụ. */
-export function describeToolCall(name: string, input: unknown): string {
-  const i = (input ?? {}) as Record<string, unknown>;
-  const s = (v: unknown) => String(v ?? "").slice(0, 80);
-  switch (name) {
-    case "web_search":
-      return `🔍 Tìm trên web: ${s(i.query)}`;
-    case "generate_image":
-      return `🎨 Tạo ảnh: ${s(i.prompt)}`;
-    case "drive_search":
-      return `📁 Tìm trong Drive: ${s(i.query)}`;
-    case "drive_read":
-      return `📄 Đọc file Drive`;
-    case "drive_create_doc":
-      return `📝 Tạo Google Docs: ${s(i.title)}`;
-    default:
-      return `🛠 ${name}`;
-  }
 }
 
 export interface ToolOutcome {

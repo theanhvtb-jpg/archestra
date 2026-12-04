@@ -2,6 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 import type { AgentDef, PlanStage, StudioEventInput, TeamDef } from "../shared/types.js";
+import { runDemo } from "../shared/demo.js";
 import { describeToolCall, runClientTool, toolsFor } from "./tools.js";
 
 type Emit = (e: StudioEventInput) => void;
@@ -55,11 +56,12 @@ export class Orchestrator {
   }
 
   async run(brief: string, emit: Emit): Promise<void> {
+    if (!this.client) return runDemo(this.team, brief, emit);
     const coord = this.coordinator;
     emit({ type: "agent_status", agentId: coord.id, status: "planning", task: "Lên kế hoạch" });
     emit({ type: "log", text: `${coord.name} nhận yêu cầu và đang lên kế hoạch…` });
 
-    const plan = this.client ? await this.planLive(brief) : await demoPlan(brief, this.specialists);
+    const plan = await this.planLive(brief);
     emit({ type: "plan", summary: plan.summary, stages: plan.stages });
     emit({ type: "agent_status", agentId: coord.id, status: "idle", task: "Theo dõi tiến độ" });
 
@@ -72,9 +74,7 @@ export class Orchestrator {
           emit({ type: "handoff", from: coord.id, to: agent.id, note: t.task });
           emit({ type: "agent_status", agentId: agent.id, status: "working", task: t.task });
           try {
-            const output = this.client
-              ? await this.workLive(agent, brief, t.task, outputs, emit)
-              : await demoWork(agent, brief, t.task, emit);
+            const output = await this.workLive(agent, brief, t.task, outputs, emit);
             emit({ type: "agent_output", agentId: agent.id, output });
             emit({ type: "agent_status", agentId: agent.id, status: "done", task: t.task });
             emit({ type: "handoff", from: agent.id, to: coord.id, note: "Đã xong" });
@@ -92,9 +92,7 @@ export class Orchestrator {
 
     emit({ type: "agent_status", agentId: coord.id, status: "working", task: "Tổng hợp kết quả" });
     emit({ type: "log", text: `${coord.name} đang tổng hợp kết quả cuối cùng…` });
-    const final = this.client
-      ? await this.synthesizeLive(brief, outputs, emit)
-      : await demoSynthesis(coord.id, brief, outputs, emit);
+    const final = await this.synthesizeLive(brief, outputs, emit);
     emit({ type: "agent_output", agentId: coord.id, output: final });
     emit({ type: "agent_status", agentId: coord.id, status: "done", task: "Hoàn tất" });
     emit({ type: "run_done", final });
@@ -252,74 +250,4 @@ function describeError(err: unknown): string {
   if (err instanceof Anthropic.APIError) return `Lỗi API ${err.status ?? ""}: ${err.message}`;
   if (err instanceof Error) return err.message;
   return String(err);
-}
-
-// ---------- Chế độ demo (không cần khóa API) ----------
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-async function typeOut(text: string, onText: (t: string) => void, speed = 18): Promise<string> {
-  const words = text.split(/(\s+)/);
-  for (let i = 0; i < words.length; i += 3) {
-    onText(words.slice(i, i + 3).join(""));
-    await sleep(speed + Math.random() * speed);
-  }
-  return text;
-}
-
-async function demoPlan(brief: string, specialists: AgentDef[]): Promise<{ summary: string; stages: PlanStage[] }> {
-  await sleep(1200);
-  const pick = (id: string) => specialists.find((a) => a.id === id);
-  const t = (id: string, task: string) => (pick(id) ? [{ agent_id: id, task }] : []);
-  const stages: PlanStage[] = [
-    { title: "Tìm hiểu", tasks: [...t("researcher", "Phân tích khán giả mục tiêu và xu hướng liên quan đến yêu cầu.")] },
-    {
-      title: "Sáng tạo",
-      tasks: [
-        ...t("writer", "Viết kịch bản ngắn dựa trên insight nghiên cứu."),
-        ...t("visual", "Phác thảo storyboard và phong cách hình ảnh."),
-        ...t("audio", "Đề xuất nhạc nền và hiệu ứng âm thanh."),
-      ],
-    },
-    {
-      title: "Hoàn thiện",
-      tasks: [
-        ...t("editor", "Lên timeline dựng và nhịp cắt."),
-        ...t("marketing", "Viết tiêu đề, mô tả, hashtag và lịch đăng."),
-      ],
-    },
-    { title: "Kiểm định", tasks: [...t("qa", "Rà soát toàn bộ và liệt kê điểm cần sửa.")] },
-  ].filter((s) => s.tasks.length > 0);
-  return { summary: `(Demo) Chia yêu cầu "${brief.slice(0, 60)}" thành ${stages.length} giai đoạn cho đội.`, stages };
-}
-
-async function demoWork(agent: AgentDef, brief: string, task: string, emit: Emit): Promise<string> {
-  const onText = (text: string) => emit({ type: "agent_delta", agentId: agent.id, text });
-  await sleep(500 + Math.random() * 800);
-  if (agent.tools?.includes("web_search")) {
-    emit({ type: "agent_tool", agentId: agent.id, label: describeToolCall("web_search", { query: brief.slice(0, 50) }) });
-    await sleep(900);
-  }
-  const text = [
-    `### ${agent.role} — ${agent.name}`,
-    `**Việc được giao:** ${task}`,
-    "",
-    `- Đây là kết quả mẫu ở **chế độ demo** cho yêu cầu: _${brief.slice(0, 80)}_.`,
-    `- Khi bạn đặt \`ANTHROPIC_API_KEY\`, ${agent.name} sẽ thực sự làm việc bằng Claude, dựa trên kết quả của đồng đội trước đó.`,
-    `- Chuyên môn: ${agent.expertise}`,
-  ].join("\n");
-  return typeOut(text, onText);
-}
-
-async function demoSynthesis(coordId: string, brief: string, outputs: Outputs, emit: Emit): Promise<string> {
-  const onText = (text: string) => emit({ type: "agent_delta", agentId: coordId, text });
-  const text = [
-    "## Bản tổng hợp (demo)",
-    `Yêu cầu: _${brief}_`,
-    "",
-    ...outputs.map((o) => `- **${o.agent.name}** (${o.agent.role}): ${o.task}`),
-    "",
-    "Bật chế độ thật bằng cách đặt `ANTHROPIC_API_KEY` rồi khởi động lại server.",
-  ].join("\n");
-  return typeOut(text, onText, 12);
 }
